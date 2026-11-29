@@ -526,6 +526,12 @@ impl Addressable for Emmc {
         self.ext_csd.sector_count()
     }
 
+    fn capacity_bytes(&self) -> u64 {
+        // EXT_CSD SEC_COUNT always counts 512-byte sectors, matching the
+        // 512-byte block size eMMC acquisition requires.
+        u64::from(self.ext_csd.sector_count()) * 512
+    }
+
     fn supports_cmd23(&self) -> bool {
         true // mandatory on eMMC since spec v4.1
     }
