@@ -1085,6 +1085,14 @@ pub trait Addressable: Acquirable {
     /// Number of blocks in this card
     fn block_count(&self) -> u32;
 
+    /// Total capacity of the card in bytes.
+    ///
+    /// This is the capacity described by the card's own metadata, which for SD
+    /// cards is the CSD block count scaled by the CSD's native block length
+    /// (`READ_BL_LEN`) — not by the transfer block size used on the bus. The two
+    /// differ on SDSC cards that advertise a 1024-byte native block length.
+    fn capacity_bytes(&self) -> u64;
+
     /// Whether the device supports `CMD23 (SET_BLOCK_COUNT)`.
     fn supports_cmd23(&self) -> bool;
 
@@ -1327,6 +1335,6 @@ impl<A: Addressable, B: MmcBus, D: DelayNs, const BLOCK_SIZE: usize>
     }
 
     async fn size(&mut self) -> Result<u64, Self::Error> {
-        Ok(self.info.block_count() as u64 * BLOCK_SIZE as u64)
+        Ok(self.info.capacity_bytes())
     }
 }

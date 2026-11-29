@@ -837,3 +837,57 @@ fn test_ext_csd_decodes_all_fields() {
     assert_eq!(ext.sleep_awake_timeout(), 0x13);
     assert_eq!(ext.boot_info(), 0x07);
 }
+
+// ---------------------------------------------------------------------------
+// BlockDevice::size() — gh-34
+//
+// `size()` is defined as the capacity of the device in *bytes*. SD cards
+// report their block count in units of the CSD's native block length
+// (`READ_BL_LEN`), which is only guaranteed to be 512 for SDHC/SDXC/SDUC. On an
+// SDSC card advertising 1024-byte native blocks, multiplying the native block
+// count by the 512-byte transfer block size reported half of the real capacity
+// (240 MiB instead of 480 MiB), so a filesystem bounding access with `size()`
+// would reject valid sectors.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn sdsc_size_uses_the_native_csd_block_length() {
+    let bus = DummyMmcBus::new(CARD_BYTES);
+    {
+        let state = bus.state();
+        let mut state = state.lock().unwrap();
+        // CSD v1, READ_BL_LEN = 10, C_SIZE = 959, C_SIZE_MULT = 7.
+        state.csd = [0, 0xc003_8000, 0x000a_00ef, 0];
+        // Clear CCS (bit 30) so the card is byte addressed: SDSC.
+        state.ocr &= !(1 << 30);
+    }
+    let mut dev = BlockDevice::<Card, _, _, BLOCK_SIZE>::new_sd_card(bus, INIT_FREQ, NoopDelay)
+        .await
+        .unwrap();
+
+    assert_eq!(dev.card().csd.block_count(), 491_520);
+    assert_eq!(dev.card().csd.block_length(), BlockSize::B1024);
+    // 491,520 native blocks * 1024 bytes, not * 512.
+    assert_eq!(dev.size().await.unwrap(), 503_316_480);
+}
+
+#[tokio::test]
+async fn sdhc_size_still_uses_512_byte_sectors() {
+    let bus = DummyMmcBus::new(CARD_BYTES);
+    {
+        let state = bus.state();
+        let mut state = state.lock().unwrap();
+        // CSD v2 (CSD_STRUCTURE = 1), READ_BL_LEN = 9 (512), C_SIZE = 8191.
+        state.csd = [0, 0x1fff_0000, 0x0009_0000, 0x4000_0000];
+        // CCS stays set (default OCR), so the card is block addressed.
+    }
+    let mut dev = BlockDevice::<Card, _, _, BLOCK_SIZE>::new_sd_card(bus, INIT_FREQ, NoopDelay)
+        .await
+        .unwrap();
+
+    assert!(dev.card().ocr.high_capacity());
+    assert_eq!(dev.card().csd.block_count(), 8_388_608);
+    assert_eq!(dev.card().csd.block_length(), BlockSize::B512);
+    // 8,388,608 sectors * 512 bytes = 4 GiB.
+    assert_eq!(dev.size().await.unwrap(), 4 * 1024 * 1024 * 1024);
+}

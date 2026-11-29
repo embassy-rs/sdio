@@ -998,6 +998,13 @@ impl Addressable for Card {
         self.csd.block_count() as u32
     }
 
+    fn capacity_bytes(&self) -> u64 {
+        // The CSD block count is expressed in units of READ_BL_LEN, which is
+        // not necessarily the transfer block size (SDSC cards may use 1024),
+        // so scale by the native block length rather than the bus block size.
+        self.csd.card_size()
+    }
+
     fn supports_cmd23(&self) -> bool {
         self.scr.supports_cmd23()
     }
